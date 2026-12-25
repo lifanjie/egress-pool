@@ -1,0 +1,71 @@
+# Egress Pool HTTPS reverse proxy.
+# Admin routes are intentionally not exposed publicly; use an SSH tunnel to
+# 127.0.0.1:8000 for /v1/admin/*.
+# __DOMAIN__ is rendered by deploy/install_alinux.sh.
+
+limit_req_zone $binary_remote_addr zone=egress_pool_edge:10m rate=200r/s;
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name __DOMAIN__;
+    server_tokens off;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/letsencrypt;
+        default_type text/plain;
+        try_files $uri =404;
+    }
+
+    location / {
+        return 308 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name __DOMAIN__;
+    server_tokens off;
+
+    access_log /var/log/nginx/egress-pool.access.log;
+    error_log /var/log/nginx/egress-pool.error.log warn;
+
+    ssl_certificate /etc/letsencrypt/live/__DOMAIN__/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/__DOMAIN__/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers HIGH:!aNULL:!MD5;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1h;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+
+    client_max_body_size 1m;
+
+    # Coarse edge protection in front of the per-API-key limiter in the app.
+    limit_req zone=egress_pool_edge burst=400 nodelay;
+    limit_req_status 429;
+
+    # Management API is local-only. Operators use: ssh -L 18000:127.0.0.1:8000 ...
+    location ^~ /v1/admin/ {
+        return 404;
+    }
+
+    location ~ /\.(?!well-known) {
+        deny all;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Connection "";
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 30s;
+        proxy_send_timeout 30s;
+        proxy_buffering off;
+    }
+}

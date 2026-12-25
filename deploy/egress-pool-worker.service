@@ -1,16 +1,41 @@
 [Unit]
 Description=Egress Pool Health Worker
-After=network.target redis-server.service
+Wants=network-online.target egress-pool-redis.service
+After=network-online.target egress-pool-redis.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
+Type=simple
 User=egresspool
 Group=egresspool
 WorkingDirectory=/opt/egress-pool
 EnvironmentFile=/etc/egress-pool/egress-pool.env
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
 ExecStart=/opt/egress-pool/.venv/bin/python -m app.worker
-Restart=always
-RestartSec=5
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+KillSignal=SIGTERM
+LimitNOFILE=65535
+UMask=0077
+
 NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectKernelLogs=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=true
 
 [Install]
 WantedBy=multi-user.target

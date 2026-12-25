@@ -1,0 +1,18 @@
+# Bootstrap server used only while the egress-pool certificate is being issued.
+# The full HTTPS config replaces this file after certbot succeeds.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name __DOMAIN__;
+    server_tokens off;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/letsencrypt;
+        default_type text/plain;
+        try_files $uri =404;
+    }
+
+    location / {
+        return 503;
+    }
+}

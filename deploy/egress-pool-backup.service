@@ -1,0 +1,17 @@
+[Unit]
+Description=Back up Egress Pool Redis data
+After=egress-pool-redis.service
+Wants=egress-pool-redis.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/local/sbin/egress-pool-backup
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/backups/egress-pool /var/lib/egress-pool/redis

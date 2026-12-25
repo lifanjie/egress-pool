@@ -1,0 +1,50 @@
+# Egress Pool Redis instance. Rendered to /etc/egress-pool/redis.conf by
+# deploy/install_alinux.sh. Bound to loopback only, authenticated, persistent.
+
+bind 127.0.0.1
+protected-mode yes
+port __REDIS_PORT__
+tcp-backlog 511
+timeout 0
+tcp-keepalive 300
+
+daemonize no
+pidfile /run/egress-pool/redis.pid
+loglevel notice
+logfile ""
+databases 1
+always-show-logo no
+
+dir /var/lib/egress-pool/redis
+dbfilename dump.rdb
+
+requirepass __REDIS_PASSWORD__
+
+maxmemory 256mb
+maxmemory-policy noeviction
+
+# Persistence: an every-second AOF plus periodic RDB snapshots.
+appendonly yes
+appendfilename "appendonly.aof"
+appendfsync everysec
+no-appendfsync-on-rewrite no
+auto-aof-rewrite-percentage 100
+auto-aof-rewrite-min-size 64mb
+aof-load-truncated yes
+aof-use-rdb-preamble yes
+
+save 900 1
+save 300 10
+save 60 10000
+stop-writes-on-bgsave-error yes
+rdbcompression yes
+rdbchecksum yes
+
+slowlog-log-slower-than 10000
+slowlog-max-len 128
+latency-monitor-threshold 100
+
+# This database is application state; accidental bulk flushes should require
+# an explicit edit + service restart by an administrator.
+rename-command FLUSHALL ""
+rename-command FLUSHDB ""

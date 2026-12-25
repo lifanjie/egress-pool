@@ -1,0 +1,31 @@
+[Unit]
+Description=Egress Pool Redis (local, authenticated, port 6380)
+After=network.target
+
+[Service]
+Type=simple
+User=egresspool
+Group=egresspool
+RuntimeDirectory=egress-pool
+RuntimeDirectoryMode=0750
+ExecStart=/usr/bin/redis-server /etc/egress-pool/redis.conf
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=30
+KillSignal=SIGTERM
+LimitNOFILE=65535
+UMask=0077
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectKernelLogs=true
+ReadWritePaths=/var/lib/egress-pool/redis /run/egress-pool
+
+[Install]
+WantedBy=multi-user.target
