@@ -1,0 +1,16 @@
+[Unit]
+Description=Egress Pool API
+After=network.target redis-server.service
+
+[Service]
+User=egresspool
+Group=egresspool
+WorkingDirectory=/opt/egress-pool
+EnvironmentFile=/etc/egress-pool/egress-pool.env
+ExecStart=/opt/egress-pool/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

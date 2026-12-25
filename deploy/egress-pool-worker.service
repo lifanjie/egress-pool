@@ -1,0 +1,16 @@
+[Unit]
+Description=Egress Pool Health Worker
+After=network.target redis-server.service
+
+[Service]
+User=egresspool
+Group=egresspool
+WorkingDirectory=/opt/egress-pool
+EnvironmentFile=/etc/egress-pool/egress-pool.env
+ExecStart=/opt/egress-pool/.venv/bin/python -m app.worker
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
