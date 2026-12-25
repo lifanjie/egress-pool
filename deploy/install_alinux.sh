@@ -164,6 +164,8 @@ install -m 0644 "$REPO_DIR/deploy/egress-pool-backup.timer" /etc/systemd/system/
 install -m 0644 "$REPO_DIR/deploy/egress-pool-tls-renew.service" /etc/systemd/system/
 install -m 0644 "$REPO_DIR/deploy/egress-pool-tls-renew.timer" /etc/systemd/system/
 install -m 0755 "$REPO_DIR/deploy/egress-pool-backup.sh" /usr/local/sbin/egress-pool-backup
+install -m 0644 "$REPO_DIR/deploy/99-egress-pool-redis.conf" /etc/sysctl.d/99-egress-pool-redis.conf
+sysctl -q -p /etc/sysctl.d/99-egress-pool-redis.conf
 
 if [[ -s "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" ]]; then
     render_nginx "$REPO_DIR/deploy/nginx-egress-pool.conf.template"

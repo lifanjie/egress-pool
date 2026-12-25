@@ -23,8 +23,6 @@ ProtectHome=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
-ProtectClock=true
-ProtectKernelLogs=true
 ReadWritePaths=/var/lib/egress-pool/redis /run/egress-pool
 
 [Install]

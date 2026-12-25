@@ -1,5 +1,7 @@
 # 专属代理 IP 池项目规划
 
+> 状态说明（2026-12-26）：本文是项目启动时的规划。实际生产部署采用虚拟环境 + systemd + 本机 Redis（不使用 Docker）；上线范围、实测结果和尚未接入商业供应商等限制见 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) 与 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。下文提及“容器”的地方属于早期方案表述。
+
 目标是建设一个 Python 代理 IP 池服务，为需要访问上游服务的业务提供可轮换、可健康检查、可按策略选择的出口 IP，以缓解单一出口 IP 触发的限流问题。项目计划以 Python 虚拟环境、systemd 和本机 Redis 部署在单台阿里云 ECS，并同时支持免费代理来源与商业代理供应商接入。
 
 ## In scope
@@ -102,5 +104,4 @@ flowchart LR
 - 阿里云部署前需要核查 ECS 使用条款、供应商条款和目标站点授权。服务应默认私有化、鉴权和最小权限，避免成为开放式转发代理。
 
 参考：[Oxylabs proxy skill](https://github.com/oxylabs/agent-skills/blob/main/skills/proxies/SKILL.md)、[Bright Data proxy types](https://brightdata.com/blog/proxy-101/ultimate-guide-to-proxy-types)、[阿里云 ECS 使用说明](https://www.alibabacloud.com/help/en/ecs/user-guide/usage-notes)、[阿里云 ECS 安全最佳实践](https://www.alibabacloud.com/help/en/ecs/user-guide/best-security-practices)。
-
 
