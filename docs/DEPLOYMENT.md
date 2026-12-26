@@ -307,8 +307,8 @@ curl -fsS https://egress.lifanjie.cn/v1/health
 
 ### 已知限制 / 后续工作
 
-1. **尚未接入真实商业/免费代理供应商**：控制面已上线并通过临时探针验证，但当前生产池为空；需要供应商协议、预算和凭据后按使用文档导入节点。
+1. **已接入青果固定时长动态 + 隧道转发 1 个通道**（2026-12-26）：`total_nodes=1, available_now=1`，30 秒 timer 运行；当前只有 1 个通道，尚不能做多出口并发/429 压测，扩容后 timer 会自动补货。
 2. 单台 ECS + 单 Redis，没有跨可用区高可用；RPO 约为最近一次 AOF fsync（≤1 秒）/RDB 备份周期，RTO 取决于手工恢复。
 3. 没有管理后台/UI，节点运营通过 SSH 隧道 + API 完成。
-4. 青果 30 分钟动态 IP 已有 systemd timer 自动同步（`egress-pool-qingguo-sync.timer`，30 秒周期，`--max-allocate 1 --track-expiry`）；但当前没有 `/etc/egress-pool/qingguo.env`，所以 timer 未启用、生产池仍为 0 节点。其他供应商适配器仍由运营脚本调用 `/v1/admin/nodes/bulk` 导入。
+4. 青果定时同步（`egress-pool-qingguo-sync.timer`，30 秒周期，`--allocate-idle --max-allocate 1 --prune --track-expiry`）已 enabled/active；`/etc/egress-pool/qingguo.env` 已配置（root 600）。实际套餐为隧道转发 shape：`/query` 返回 `[{server, distinct}]`，没有 deadline，节点 `expires_at=null`、`metadata.dynamic_tunnel=true`，到期换 IP 由青果云端负责；其他供应商适配器仍由运营脚本调用 `/v1/admin/nodes/bulk` 导入。
 5. 阿里云云监控告警联系人尚未配置；健康端点、日志与 timer 已就绪。

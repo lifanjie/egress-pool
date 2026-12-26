@@ -70,6 +70,8 @@ Egress Pool 的核心逻辑是：一个真实可连接的 `host:port` = 一个�
 | `QG_AUTH_PWD` | 代理密码 `AuthPwd` |
 | `QG_PROVIDER` | 可选，写入池的 provider 名称，默认 `qingguo` |
 
+> 2026-12-26 本账户实测：控制台给出的同一组 `Authkey`/`Authpwd` 也可作为 API 的 `key`/`pwd` 通过 `/channels` 鉴权（HTTP 200 SUCCESS）。因此本轮把同一组值填入 `QG_API_KEY`/`QG_API_PWD` 与 `QG_AUTH_KEY`/`QG_AUTH_PWD`；如果其他套餐/账户的 API Key 与代理 AuthKey 不同，请按控制台分别填写。凭据只写入 `/etc/egress-pool/qingguo.env`（root 600）和本地被忽略的 `.secrets/qingguo.env`，不写入仓库或报告。
+
 ## 3. 项目里已经准备好的接入代码
 
 本次新增（还未在未提供青果 Key 的情况下真实调用过青果）：[`app/qingguo.py`](../app/qingguo.py) 与 [`app/qingguo_sync.py`](../app/qingguo_sync.py)。

@@ -11,7 +11,7 @@
 - 运行环境：阿里云华东 2（上海）ECS `i-uf6ev6e814cg6n9p9ync`，公网 IP `47.116.72.228`
 - 应用版本：`0.2.0`
 - 管理 API 仅绑定 ECS 回环地址，公网 `/v1/admin/*` 返回 404，需通过 SSH 隧道访问
-- 节点池当前为空：**上线后必须先按[使用文档](docs/USAGE.md)接入代理节点，`/v1/proxies/lease` 才会返回 200**
+- 当前生产池：**1 个青果固定时长动态隧道入口节点**（`provider=qingguo`，`available_now=1`），由 30 秒 timer 从 `/query` 自动 upsert；扩容后 timer 自动补货，详见[青果接入文档](docs/QINGGUO.md)
 
 运维凭据保存在 ECS 的 `/etc/egress-pool/client-access.env`（`root:root 0600`），部署时已复制到本工作区被 Git 忽略的 `.secrets/production-access.env`。不要提交、截图或粘贴这两份文件。
 

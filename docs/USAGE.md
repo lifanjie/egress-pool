@@ -4,7 +4,7 @@
 应用版本：`0.2.0`  
 适用对象：业务接入方、节点运营/值班人员
 
-> **上线时状态**：控制面、Redis、Worker、HTTPS、备份和证书续期均已就绪，但节点池尚未接入真实供应商，`GET /v1/admin/summary` 的 `total_nodes` 为 0。请先完成本文“接入代理节点”，否则租约接口会返回 `503 no eligible proxy available`。
+> **当前状态（2026-12-26）**：控制面、Redis、Worker、HTTPS、备份与证书续期就绪；已接入青果固定时长动态 + 隧道转发 1 个通道（`total_nodes=1, available_now=1`），30 秒 timer active。扩更多通道由 timer 自动补货；若节点全部冷却，租约仍返回 `503 no eligible proxy available`。
 
 ## 1. 它解决什么问题
 

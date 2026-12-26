@@ -134,7 +134,16 @@ systemctl restart egress-pool-api.service egress-pool-worker.service
 
 - 发布：commit **b9adbda**；`git archive HEAD` 包 sha256 `9305e3df6a52f9f1934654aec26f9077fe5d747d42d5808dbdfc63583868b81e`（66,579 bytes）。生产备份改名保留为 `/root/egress-pool-app-20261226T081155Z-pre-dynamic.tar.gz`（17,562,739 bytes）。
 - 部署后在 ECS 实测：`egress-pool-api` / `egress-pool-worker` / `egress-pool-redis` / `nginx` 均 active；`https://egress.lifanjie.cn/v1/health` → `{"status":"ok","redis":"ok","storage":"redis","version":"0.2.0"}`（200）。
-- `GET /v1/admin/summary` 返回 `total_nodes:0, available_now:0, expired_nodes:0, expiring_soon_nodes:0, by_provider:{}`——新字段已生效；生产池仍为 0 节点（还没有青果凭据）。
+- `GET /v1/admin/summary` 返回 `total_nodes:0, available_now:0, expired_nodes:0, expiring_soon_nodes:0, by_provider:{}`——新字段已生效；生产池当时为 0 节点（还没有青果凭据；后续激活见 §11）。
 - `egress-pool-qingguo-sync.service` 与 `.timer` 已安装（`/etc/systemd/system`），timer `disabled/inactive`：`/etc/egress-pool/qingguo.env` **absent**，所以没有向青果发请求。`install_alinux.sh` 在运行中检测缺失并显式停用了 timer。
 - 自动化测试：**49 passed**（基线 39 + 10 项新增/增强）；新增覆盖 `expires_at` 解析（无时区按 UTC+8）、`--track-expiry` 缺失/非法 deadline 跳过、最小剩余寿命排除、动态节点 `upstream_rejected` 冷却到到期、summary 到期/即将到期/provider 计数、重导入保留 deadline、`--allocate-idle --max-allocate` 错峰、worker 跳过过期节点。
-- 仍未验证：没有有效青果 Key，未真实调用 `/channels`/`/query`/`/get`，未真实连接 30 分钟动态代理，也未做真实多出口 429 压测；按 `QINGGUO.md §3.3` 激活后需先用 `--dry-run`、`summary` 和一次真实租约确认。
+- 当时未验证（§11 已完成凭据与已购 1 个通道的真实调用）：没有有效青果 Key，未真实调用 `/channels`/`/query`/`/get`，未真实连接 30 分钟动态代理，也未做真实多出口 429 压测；按 `QINGGUO.md §3.3` 激活后需先用 `--dry-run`、`summary` 和一次真实租约确认。
+
+## 11. 2026-12-26 16:48–16:51：青果凭据配置与生产激活
+
+- 用户提供了青果 `Authkey`/`Authpwd`。本地写入 `D:\egress-pool\.secrets\qingguo.env`（gitignored，已限制为当前用户 ACL），ECS 写入 `/etc/egress-pool/qingguo.env`（`root:root 0600`）；两者均设置 `QG_API_KEY` / `QG_API_PWD` 和 `QG_AUTH_KEY` / `QG_AUTH_PWD`（本账户两套值相同，实测 `GET /channels?key=…&pwd=…` → HTTP 200 `SUCCESS`, `total=1, idle=1`；不含凭据原文）。
+- 首次 `systemctl start egress-pool-qingguo-sync.service` 暴露了真实产品 shape 与文档静态 shape 不同：`/query` 的 `data` 是 `[{server:"tunpool-mfmpg.qg.net:20882",distinct:false}]`（无 `task_id`/`deadline`），首次 `/get` 也是 list，导致旧代码 `allocated=0`、`active_nodes=0`。已修复并提交 **9050e4e**（archive sha256 `672b70a8fe52318fbd344f75b4fce194e6ad9fc02a0be2ea4b36d6fd4c81f82f`，68,444 bytes；`/root/egress-pool-app-20261226T084808Z-pre-tunnel-fix.tar.gz` 备份），自动化测试 **51 passed**。
+- 修复后 timer 自动运行成功：`channels total=1 idle=0`、`active_nodes=1`、`upserted=1`、`pruned=0`；`/v1/admin/nodes` 显示节点 `host=tunpool-mfmpg.qg.net:20882`、`provider=qingguo`、`expires_at=null`；`summary`：`total_nodes=1, available_now=1, by_provider={"qingguo":1}`。`metadata.dynamic_tunnel=true`（隧道转发 shape，不再因缺少 deadline 跳过）。
+- 真实代理连通：经 `tunpool-mfmpg.qg.net:20882` 访问 `https://httpbin.org/ip` → HTTP 200，出口 `27.192.174.164`；Worker 健康检查 `ok_nodes=1, failed_nodes=0, latency≈1471ms`，节点 score≈12.68。
+- 随后按报告给 academic-research 生产写入 `/etc/academic-research/egress.env`（`AKSHARE_EGRESS_ENABLED=1`，Egress 业务 Key 从 `client-access.env` 读取，不落报告）并重启 API。真实小流量验证：`fund_flow_minute sh600519` → OK，240 行，1.25s；`fund_flow_batch sh600519,sz000001` → OK，2 行，1.44s。`/opt/academic-research/logs/akshare_rate_limit.json` mtime 仍为当日本地 03:50（本次没有写入全局限流冷却）。
+- 已知边界：该隧道转发 shape 只有 `server`/`distinct`，没有单个出口 IP 的 `deadline`，所以该节点不参与 `expired_nodes`/`expiring_soon_nodes`，到期由青果云端自动换 IP；青果账户当前仅 1 个通道，无法做多出口并发/429 压测。
