@@ -72,14 +72,23 @@ def _normalise_tasks(tasks: Any) -> list[dict[str, Any]]:
     """Accept the list and object shapes documented for /query by Qingguo.
 
     The docs show data.tasks as an object in the sample and describe it as an
-    array in the table. We accept both, plus a mapping keyed by task id.
+    array in the table. We accept both, plus a mapping keyed by task id, plus
+    the tunnel-forwarding shape returned by the fixed-duration dynamic product
+    (``data`` is a list of ``{"server": "...", "distinct": false}`` entries).
     """
 
     if isinstance(tasks, list):
-        return [task for task in tasks if isinstance(task, dict)]
+        items = [task for task in tasks if isinstance(task, dict)]
+        if items and all("server" in item and "ips" not in item for item in items):
+            return [{"dynamic_tunnel": True, "ips": items}]
+        return items
     if isinstance(tasks, dict):
+        if "tasks" in tasks and "ips" not in tasks and "task_id" not in tasks:
+            return _normalise_tasks(tasks.get("tasks"))
         if "ips" in tasks or "task_id" in tasks:
             return [tasks]
+        if "server" in tasks:
+            return [{"dynamic_tunnel": True, "ips": [tasks]}]
         result: list[dict[str, Any]] = []
         for task_id, task in tasks.items():
             if isinstance(task, dict):
@@ -263,19 +272,34 @@ class QingguoLongTermAdapter(ProviderAdapter):
             "get",
             {"num": int(num), "area": area, "isp": isp},
         )
-        data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
-        return {
-            "task_id": data.get("task_id"),
-            "num": int(data.get("num", 0) or 0),
-            "ips": data.get("ips") if isinstance(data.get("ips"), list) else [],
-        }
+        data = payload.get("data")
+        if isinstance(data, dict):
+            ips = data.get("ips") if isinstance(data.get("ips"), list) else []
+            if "server" in data and "ips" not in data:
+                # Fixed-duration dynamic products with tunnel forwarding may
+                # return one endpoint object instead of a task wrapper.
+                ips = [data]
+            return {
+                "task_id": data.get("task_id"),
+                "num": int(data.get("num", len(ips)) or 0),
+                "ips": ips,
+            }
+        if isinstance(data, list):
+            # Observed on the Qingguo fixed-duration dynamic tunnel product:
+            # data is a list of {"server": "tunpool-....qg.net:port",
+            # "distinct": false}. There is no task_id/num wrapper.
+            ips = [item for item in data if isinstance(item, dict)]
+            return {"task_id": None, "num": len(ips), "ips": ips}
+        return {"task_id": None, "num": 0, "ips": []}
 
     async def query_active(self) -> list[dict[str, Any]]:
         """Return the active Qingguo tasks via the read-only /query API."""
 
         payload = await self._request("query")
-        data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
-        return _normalise_tasks(data.get("tasks"))
+        data = payload.get("data")
+        if isinstance(data, dict) and "tasks" in data:
+            return _normalise_tasks(data.get("tasks"))
+        return _normalise_tasks(data)
 
     async def discover(self) -> list[ProxyCreate]:
         """Convert active Qingguo long-lived endpoints into Egress Pool nodes.
@@ -288,6 +312,7 @@ class QingguoLongTermAdapter(ProviderAdapter):
         nodes: dict[tuple[str, int], ProxyCreate] = {}
         for task in tasks:
             task_id = task.get("task_id")
+            tunnel_task = bool(task.get("dynamic_tunnel"))
             ips = task.get("ips")
             if not isinstance(ips, list):
                 continue
@@ -304,8 +329,12 @@ class QingguoLongTermAdapter(ProviderAdapter):
                     continue
                 host, port = parsed
                 deadline = resource.get("deadline")
-                deadline_at = _parse_deadline(deadline) if self.track_expiry else None
-                if self.track_expiry and deadline_at is None:
+                deadline_at = (
+                    _parse_deadline(deadline)
+                    if self.track_expiry and not tunnel_task
+                    else None
+                )
+                if self.track_expiry and not tunnel_task and deadline_at is None:
                     logger.warning(
                         "qg_deadline_invalid task_id=%s server=%s deadline=%s; skipping node",
                         task_id,
@@ -321,6 +350,10 @@ class QingguoLongTermAdapter(ProviderAdapter):
                     "deadline": deadline,
                     "proxy_ip": resource.get("proxy_ip"),
                 }
+                if tunnel_task:
+                    metadata["dynamic_tunnel"] = True
+                    if resource.get("distinct") is not None:
+                        metadata["distinct"] = resource.get("distinct")
                 if deadline_at is not None:
                     metadata["deadline_utc"] = deadline_at.isoformat()
                 for extra_key in ("area_code", "isp_code"):

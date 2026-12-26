@@ -500,3 +500,59 @@ async def test_sync_max_allocate_requires_allocate_idle():
                 adapter=FakeAdapter([], channels=(5, 4)),
                 admin_client=admin,
             )
+
+
+async def test_dynamic_tunnel_query_list_shape_skips_deadline_gate():
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "code": "SUCCESS",
+                "data": [
+                    {"server": "tunpool-test.qg.net:20882", "distinct": False},
+                ],
+                "request_id": "tunnel-query-1",
+            },
+        )
+
+    adapter, client = make_adapter(handler, track_expiry=True)
+    async with client:
+        nodes = await adapter.discover()
+    assert len(nodes) == 1
+    node = nodes[0]
+    assert node.host == "tunpool-test.qg.net"
+    assert node.port == 20882
+    assert node.expires_at is None
+    assert node.metadata["dynamic_tunnel"] is True
+    assert node.metadata["distinct"] is False
+    assert "task_id" not in node.metadata
+
+
+async def test_dynamic_tunnel_get_list_shape_counts_allocated_endpoint():
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "code": "SUCCESS",
+                "data": [
+                    {"server": "tunpool-test.qg.net:20882", "distinct": False},
+                ],
+                "request_id": "tunnel-get-1",
+            },
+        )
+
+    adapter, client = make_adapter(handler)
+    async with client:
+        result = await adapter.allocate(1)
+    assert result["num"] == 1
+    assert result["ips"] == [
+        {"server": "tunpool-test.qg.net:20882", "distinct": False}
+    ]
+    assert seen[0].url.path == "/get"
+    assert seen[0].url.params["num"] == "1"
+    assert _normalise_tasks(
+        [{"server": "tunpool-test.qg.net:20882", "distinct": False}]
+    )[0]["dynamic_tunnel"] is True
