@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -192,3 +192,96 @@ async def test_lease_can_filter_by_provider():
     assert selected is not None
     assert selected.provider == "qingguo"
     assert await store.lease(LeaseRequest(providers=["missing"])) is None
+
+
+async def test_lease_excludes_nodes_inside_expiry_margin():
+    store = MemoryStore()
+    now = datetime.now(timezone.utc)
+    nearly_expired = ProxyCreate(
+        host="expiring.example.com",
+        port=8000,
+        source="commercial_list",
+        provider="qingguo",
+        expires_at=now + timedelta(seconds=settings.min_remaining_ttl_seconds - 1),
+    )
+    await store.add_node(nearly_expired, make_node_id(nearly_expired))
+    assert await store.lease(LeaseRequest(providers=["qingguo"])) is None
+
+    usable = ProxyCreate(
+        host="fresh.example.com",
+        port=8000,
+        source="commercial_list",
+        provider="qingguo",
+        expires_at=now + timedelta(seconds=settings.min_remaining_ttl_seconds + 120),
+    )
+    await store.add_node(usable, make_node_id(usable))
+    selected = await store.lease(LeaseRequest(providers=["qingguo"]))
+    assert selected is not None and selected.host == "fresh.example.com"
+
+
+async def test_upstream_rejected_quarantines_dynamic_node_until_expiry():
+    store = MemoryStore()
+    now = datetime.now(timezone.utc)
+    item = ProxyCreate(
+        host="dynamic.example.com",
+        port=8000,
+        source="commercial_list",
+        provider="qingguo",
+        expires_at=now + timedelta(minutes=20),
+    )
+    node = await store.add_node(item, make_node_id(item))
+    rejected = await store.report(
+        node.node_id, ReportRequest(outcome="upstream_rejected")
+    )
+    assert rejected is not None
+    assert rejected.expires_at is not None
+    assert rejected.cooldown_until is not None
+    assert rejected.cooldown_until >= rejected.expires_at
+    assert await store.lease(LeaseRequest(providers=["qingguo"])) is None
+
+
+async def test_summary_reports_expired_expiring_and_provider_counts(monkeypatch):
+    store = MemoryStore()
+    now = datetime.now(timezone.utc)
+    for host, provider, expires_at in (
+        ("expired.example.com", "qingguo", now - timedelta(seconds=1)),
+        ("soon.example.com", "qingguo", now + timedelta(seconds=120)),
+        ("later.example.com", "other", now + timedelta(hours=1)),
+    ):
+        item = ProxyCreate(
+            host=host,
+            port=8000,
+            source="commercial_list",
+            provider=provider,
+            expires_at=expires_at,
+        )
+        await store.add_node(item, make_node_id(item))
+    summary = await store.summary()
+    assert summary["expired_nodes"] == 1
+    assert summary["expiring_soon_nodes"] == 1
+    assert summary["by_provider"] == {"qingguo": 2, "other": 1}
+    assert summary["available_now"] == 2
+
+
+async def test_reimport_without_expiry_preserves_existing_deadline():
+    store = MemoryStore()
+    now = datetime.now(timezone.utc)
+    expires_at = now + timedelta(minutes=30)
+    item = ProxyCreate(
+        host="keep-expiry.example.com",
+        port=8000,
+        source="commercial_list",
+        provider="qingguo",
+        expires_at=expires_at,
+    )
+    node = await store.add_node(item, make_node_id(item))
+    refreshed = ProxyCreate(
+        host="keep-expiry.example.com",
+        port=8000,
+        source="commercial_list",
+        provider="qingguo",
+        metadata={"source_version": 3},
+    )
+    updated = await store.add_node(refreshed, node.node_id)
+    assert updated.expires_at == expires_at
+    assert updated.metadata == {"source_version": 3}

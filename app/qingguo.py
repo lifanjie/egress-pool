@@ -24,6 +24,7 @@ HTTPS. That is why the adapter's protocol defaults to ``http``.
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -34,6 +35,7 @@ from app.providers import ProviderAdapter
 logger = logging.getLogger(__name__)
 
 QINGGUO_LONGTERM_API_BASE = "https://longterm.proxy.qg.net"
+CHINA_TZ = timezone(timedelta(hours=8))
 
 
 class QingguoAPIError(RuntimeError):
@@ -123,6 +125,32 @@ def _parse_server(server: Any) -> tuple[str, int] | None:
     return host, port
 
 
+def _parse_deadline(value: Any) -> datetime | None:
+    """Parse Qingguo's deadline into an aware UTC datetime.
+
+    The API examples return a Beijing-local timestamp without an offset
+    ("2023-02-25 15:38:36"). A value with an explicit offset is accepted too.
+    """
+
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=CHINA_TZ)
+        return parsed.astimezone(timezone.utc)
+    except ValueError:
+        pass
+    try:
+        parsed = datetime.strptime(text, "%Y-%m-%d %H:%M:%S")
+        return parsed.replace(tzinfo=CHINA_TZ).astimezone(timezone.utc)
+    except ValueError:
+        return None
+
+
 class QingguoLongTermAdapter(ProviderAdapter):
     """Qingguo domestic 长效代理 (long-lived) adapter.
 
@@ -141,6 +169,7 @@ class QingguoLongTermAdapter(ProviderAdapter):
         name: str = "qingguo",
         country: str = "CN",
         protocol: ProxyProtocol = ProxyProtocol.http,
+        track_expiry: bool = False,
         client: httpx.AsyncClient | None = None,
         base_url: str = QINGGUO_LONGTERM_API_BASE,
     ):
@@ -156,6 +185,7 @@ class QingguoLongTermAdapter(ProviderAdapter):
         self.name = name
         self.country = country.strip().upper() or "CN"
         self.protocol = protocol
+        self.track_expiry = bool(track_expiry)
         self._client = client
         self.base_url = base_url.rstrip("/")
 
@@ -273,14 +303,26 @@ class QingguoLongTermAdapter(ProviderAdapter):
                     )
                     continue
                 host, port = parsed
+                deadline = resource.get("deadline")
+                deadline_at = _parse_deadline(deadline) if self.track_expiry else None
+                if self.track_expiry and deadline_at is None:
+                    logger.warning(
+                        "qg_deadline_invalid task_id=%s server=%s deadline=%s; skipping node",
+                        task_id,
+                        host,
+                        deadline,
+                    )
+                    continue
                 metadata: dict[str, Any] = {
                     "qingguo_api": "longterm",
                     "task_id": task_id,
                     "area": resource.get("area"),
                     "isp": resource.get("isp"),
-                    "deadline": resource.get("deadline"),
+                    "deadline": deadline,
                     "proxy_ip": resource.get("proxy_ip"),
                 }
+                if deadline_at is not None:
+                    metadata["deadline_utc"] = deadline_at.isoformat()
                 for extra_key in ("area_code", "isp_code"):
                     if resource.get(extra_key) is not None:
                         metadata[extra_key] = resource[extra_key]
@@ -294,6 +336,7 @@ class QingguoLongTermAdapter(ProviderAdapter):
                     username=self.auth_key,
                     password=self.auth_pwd,
                     provider=self.name,
+                    expires_at=deadline_at,
                     metadata=metadata,
                 )
                 nodes.setdefault((host.lower(), port), node)

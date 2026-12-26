@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 import httpx
 
 from app import worker
@@ -164,3 +166,32 @@ async def test_run_once_recovers_node_on_success(monkeypatch):
     assert after.cooldown_until is None
     assert after.consecutive_failures == 0
     assert after.score > 0
+
+
+async def test_run_once_skips_expired_nodes(monkeypatch):
+    FakeClient.instances.clear()
+    FakeClient.next_status = 200
+    FakeClient.error = None
+    store = MemoryStore()
+    expired = ProxyCreate(
+        host="expired.example.com",
+        port=8080,
+        source="commercial_list",
+        provider="qingguo",
+        expires_at=datetime.now(timezone.utc) - timedelta(seconds=1),
+    )
+    fresh = ProxyCreate(
+        host="fresh.example.com",
+        port=8080,
+        source="commercial_list",
+        provider="qingguo",
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
+    )
+    await store.add_node(expired, make_node_id(expired))
+    await store.add_node(fresh, make_node_id(fresh))
+
+    stats = await worker.run_once(store, FakeClient)
+    assert stats["total_nodes"] == 2
+    assert stats["checked_nodes"] == 1
+    assert stats["skipped_expired_nodes"] == 1
+    assert len(FakeClient.instances) == 1

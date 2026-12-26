@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 
 import httpx
 import pytest
@@ -8,6 +9,7 @@ from app.qingguo import (
     QingguoAPIError,
     QingguoLongTermAdapter,
     _normalise_tasks,
+    _parse_deadline,
     _parse_server,
 )
 from app.qingguo_sync import build_parser, sync
@@ -402,3 +404,99 @@ async def test_sync_refuses_allocate_more_than_idle_channels():
                 admin_client=admin,
             )
     assert fake.allocations == []
+
+
+def test_parse_deadline_treats_beijing_naive_time_as_utc_plus_eight():
+    parsed = _parse_deadline("2027-01-01 00:00:00")
+    assert parsed == datetime(2026, 12, 31, 16, 0, tzinfo=timezone.utc)
+    assert _parse_deadline("2027-01-01T00:00:00+08:00") == parsed
+    assert _parse_deadline("not-a-date") is None
+    assert _parse_deadline(None) is None
+
+
+async def test_discover_track_expiry_sets_node_expires_at_from_deadline():
+    def handler(request):
+        return httpx.Response(
+            200,
+            json=query_payload(
+                [
+                    {
+                        "task_id": "task-exp",
+                        "ips": [qg_resource(deadline="2026-12-26 20:00:00")],
+                    }
+                ]
+            ),
+        )
+
+    adapter, client = make_adapter(handler, track_expiry=True)
+    async with client:
+        nodes = await adapter.discover()
+    assert len(nodes) == 1
+    assert nodes[0].expires_at == datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc)
+    assert nodes[0].metadata["deadline"] == "2026-12-26 20:00:00"
+
+
+async def test_discover_track_expiry_skips_missing_or_invalid_deadline():
+    def handler(request):
+        return httpx.Response(
+            200,
+            json=query_payload(
+                [
+                    {
+                        "task_id": "task-mixed",
+                        "ips": [
+                            qg_resource(server="203.0.113.20:8000", deadline=None),
+                            qg_resource(server="203.0.113.21:8001", deadline="bad"),
+                            qg_resource(server="203.0.113.22:8002", deadline="2026-12-26 20:00:00"),
+                        ],
+                    }
+                ]
+            ),
+        )
+
+    adapter, client = make_adapter(handler, track_expiry=True)
+    async with client:
+        nodes = await adapter.discover()
+    assert [node.host for node in nodes] == ["203.0.113.22"]
+    assert nodes[0].expires_at is not None
+
+
+async def test_sync_allocate_idle_max_allocate_limits_each_run_for_staggering():
+    calls = []
+
+    async def handler(request):
+        calls.append(request.url.path)
+        payload = json.loads(request.content)
+        return httpx.Response(200, json=[{**item, "node_id": "n1"} for item in payload])
+
+    admin = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://admin.test"
+    )
+    args = build_parser().parse_args(["--allocate-idle", "--max-allocate", "1"])
+    fake = FakeAdapter([make_proxy_node()], channels=(5, 4))
+    async with admin:
+        result = await sync(
+            args,
+            env={"QG_API_KEY": "qg-key", "EGRESS_POOL_ADMIN_KEY": "admin-key"},
+            adapter=fake,
+            admin_client=admin,
+        )
+    assert result["allocated"] == 1
+    assert fake.allocations == [{"num": 1, "area": None, "isp": None}]
+    assert calls == ["/v1/admin/nodes/bulk"]
+
+
+async def test_sync_max_allocate_requires_allocate_idle():
+    admin = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=[])),
+        base_url="http://admin.test",
+    )
+    args = build_parser().parse_args(["--max-allocate", "1"])
+    async with admin:
+        with pytest.raises(ValueError, match="requires --allocate-idle"):
+            await sync(
+                args,
+                env={"QG_API_KEY": "qg-key", "EGRESS_POOL_ADMIN_KEY": "admin-key"},
+                adapter=FakeAdapter([], channels=(5, 4)),
+                admin_client=admin,
+            )

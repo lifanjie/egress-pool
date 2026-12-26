@@ -4,6 +4,7 @@ import logging
 import sys
 import time
 from collections.abc import Callable
+from datetime import datetime, timezone
 
 import httpx
 from redis.asyncio import from_url
@@ -62,6 +63,13 @@ async def run_once(
 ) -> dict[str, int | float]:
     nodes = await store.list_nodes()
     enabled = [node for node in nodes if node.enabled]
+    now = datetime.now(timezone.utc)
+    checkable = [
+        node
+        for node in enabled
+        if node.expires_at is None or node.expires_at > now
+    ]
+    skipped_expired = len(enabled) - len(checkable)
     started = time.perf_counter()
     semaphore = asyncio.Semaphore(settings.health_check_concurrency)
 
@@ -71,11 +79,12 @@ async def run_once(
         updated = await store.health_check(node.node_id, ok, latency_ms)
         return ok and updated is not None
 
-    results = await asyncio.gather(*(process(node) for node in enabled))
+    results = await asyncio.gather(*(process(node) for node in checkable))
     stats: dict[str, int | float] = {
         "event": "health_check",
         "total_nodes": len(nodes),
-        "checked_nodes": len(enabled),
+        "checked_nodes": len(checkable),
+        "skipped_expired_nodes": skipped_expired,
         "ok_nodes": sum(1 for ok in results if ok),
         "failed_nodes": sum(1 for ok in results if not ok),
         "duration_ms": round((time.perf_counter() - started) * 1000, 2),

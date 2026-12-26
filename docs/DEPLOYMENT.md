@@ -50,6 +50,7 @@ systemd timer：每日备份 Redis RDB；每日两次检查 TLS 续期。
 | `nginx.service` | 共享 Nginx，终止 HTTPS | `0.0.0.0:80/443` |
 | `egress-pool-backup.timer` | 每日 03:20（±10 分钟）备份 | 最近一次调度见 `systemctl list-timers` |
 | `egress-pool-tls-renew.timer` | 每日 04:15 / 16:15（±30 分钟）尝试续期证书 | 只有到期前 30 天内才真正续签 |
+| `egress-pool-qingguo-sync.timer` | 青果动态 IP 自动补货（`--allocate-idle --max-allocate 1 --prune --track-expiry`） | 每 30 秒；无 `/etc/egress-pool/qingguo.env` 时不启用 |
 
 公网安全组入方向当前放行 TCP 22、3389、80、443 和 ICMP；**没有放行 8000 或 6380**。`ss -lntp` 确认 8000/6380 只绑定 `127.0.0.1`。Nginx 对 `/v1/admin/*` 返回 404，因此管理 API 必须通过 SSH 隧道访问。`/docs` 与 `/openapi.json` 因 `DOCS_ENABLED=false` 返回 404。
 
@@ -60,6 +61,7 @@ systemd timer：每日备份 Redis RDB；每日两次检查 TLS 续期。
 | `/opt/egress-pool` | `root:egresspool 0750` | 应用、部署产物与 `.venv`；由 root 管理，服务用户仅可读/执行 |
 | `/etc/egress-pool/egress-pool.env` | `root:egresspool 0640` | 运行时配置：Redis URL/密码、业务/管理 API Key、超时、限流等 |
 | `/etc/egress-pool/client-access.env` | `root:root 0600` | 运维凭据：URL、业务 Key、管理 Key；不要把内容发到公开渠道 |
+| `/etc/egress-pool/qingguo.env` | `root:root 0600` | 青果 API/代理凭据；由运营人员创建；不存在时同步 timer 不启用 |
 | `/etc/egress-pool/redis.conf` | `root:egresspool 0640` | 渲染后的 Redis 配置（含 `requirepass`） |
 | `/var/lib/egress-pool/redis` | `egresspool:egresspool 0700` | Redis `appendonly.aof`、`dump.rdb` |
 | `/var/backups/egress-pool` | `root:root 0700` | gzip 压缩的 RDB 快照，保留 14 天 |
@@ -308,5 +310,5 @@ curl -fsS https://egress.lifanjie.cn/v1/health
 1. **尚未接入真实商业/免费代理供应商**：控制面已上线并通过临时探针验证，但当前生产池为空；需要供应商协议、预算和凭据后按使用文档导入节点。
 2. 单台 ECS + 单 Redis，没有跨可用区高可用；RPO 约为最近一次 AOF fsync（≤1 秒）/RDB 备份周期，RTO 取决于手工恢复。
 3. 没有管理后台/UI，节点运营通过 SSH 隧道 + API 完成。
-4. 供应商适配器已提供静态 JSON 列表和动态网关封装，但没有启用自动定时同步；需要由运营脚本拉取后调用 `/v1/admin/nodes/bulk`。
+4. 青果 30 分钟动态 IP 已有 systemd timer 自动同步（`egress-pool-qingguo-sync.timer`，30 秒周期，`--max-allocate 1 --track-expiry`）；但当前没有 `/etc/egress-pool/qingguo.env`，所以 timer 未启用、生产池仍为 0 节点。其他供应商适配器仍由运营脚本调用 `/v1/admin/nodes/bulk` 导入。
 5. 阿里云云监控告警联系人尚未配置；健康端点、日志与 timer 已就绪。

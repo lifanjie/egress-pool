@@ -354,6 +354,7 @@ async def lease(request: LeaseRequest) -> LeaseResponse:
         source=node.source,
         provider=node.provider,
         expires_at=expires,
+        node_expires_at=node.expires_at,
         retry_after_seconds=0,
     )
 

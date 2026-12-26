@@ -24,6 +24,9 @@ class Settings(BaseSettings):
 
     lease_ttl_seconds: int = Field(default=60, ge=1, le=3600)
     failure_cooldown_seconds: int = Field(default=300, ge=1, le=86400)
+    min_remaining_ttl_seconds: int = Field(default=60, ge=0, le=3600)
+    expiry_warning_seconds: int = Field(default=300, ge=1, le=86400)
+    quarantine_rejected_until_expiry: bool = True
     rate_limit_per_minute: int = Field(default=6000, ge=0)
     docs_enabled: bool = False
     log_level: str = "INFO"

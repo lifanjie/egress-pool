@@ -102,13 +102,16 @@ curl -sS http://127.0.0.1:18000/v1/admin/summary -H "X-API-Key: $ADMIN_KEY"
   "enabled_nodes": 0,
   "cooling_down_nodes": 0,
   "available_now": 0,
+  "expired_nodes": 0,
+  "expiring_soon_nodes": 0,
   "by_source": {},
   "by_country": {},
+  "by_provider": {},
   "generated_at": "..."
 }
 ```
 
-`available_now` 只统计当前未冷却的启用节点；它不会按某个请求的协议/国家再过滤。
+`available_now` 统计当前未冷却、且不是“已过期/剩余寿命不足 `MIN_REMAINING_TTL_SECONDS`”的启用节点；它不会按某个请求的协议/国家再过滤。`expired_nodes` 统计所有已过期节点，`expiring_soon_nodes` 统计 `EXPIRY_WARNING_SECONDS`（默认 300 秒）内到期的启用节点，`by_provider` 按供应商计数。
 
 ### 4.2 新增单个节点
 
@@ -199,6 +202,7 @@ curl -sS -X DELETE -o /dev/null -w '%{http_code}\n' \
   "source": "commercial_list",
   "provider": "provider-a",
   "expires_at": "2026-12-26T01:00:00+00:00",
+  "node_expires_at": "2026-12-26T05:30:00+00:00",
   "retry_after_seconds": 0
 }
 ```
@@ -207,7 +211,7 @@ curl -sS -X DELETE -o /dev/null -w '%{http_code}\n' \
 
 租约语义：
 
-- `expires_at` 是建议有效期（当前 `LEASE_TTL_SECONDS=60`），不是独占锁；服务不会因为你持有租约而预留该节点。
+- `expires_at` 是建议有效期（当前 `LEASE_TTL_SECONDS=60`），不是独占锁；服务不会因为你持有租约而预留该节点。`node_expires_at` 是动态出口本身的失效时间（静态节点为 `null`）；池不会租出已过期或剩余寿命小于 `MIN_REMAINING_TTL_SECONDS` 的节点。
 - 每次上游重试都重新申请租约；短连接默认轮换。不要长期缓存 `proxy_url`。
 - 没有可用节点：`503 {"detail":"no eligible proxy available"}`，响应带 `Retry-After: 30`。请退避、告警，不要空转重试。
 
@@ -237,7 +241,7 @@ with httpx.Client(proxy=lease["proxy_url"], trust_env=False, timeout=20) as clie
 | `success` | 经代理请求成功 | 连续失败清零、清除冷却；`score=min(100, score*0.8+20)`；`success_rate=min(1, success_rate*0.8+0.2)` |
 | `timeout` | 连接/读取超时 | 连续失败 +1；`score-=20`；`success_rate*=0.8` |
 | `connect_error` | 连接代理/目标失败 | 连续失败 +1；`score-=30`；`success_rate*=0.8` |
-| `upstream_rejected` | **上游明确限流/拒绝，如 429/403** | 连续失败 +1；`score-=10`；**立即冷却** `FAILURE_COOLDOWN_SECONDS=300` 秒 |
+| `upstream_rejected` | **上游明确限流/拒绝，如 429/403** | 连续失败 +1；`score-=10`；**立即冷却**：动态节点默认冷却到 `node_expires_at`（`QUARANTINE_REJECTED_UNTIL_EXPIRY=true`），无到期节点冷却 `FAILURE_COOLDOWN_SECONDS=300` 秒 |
 
 除 `upstream_rejected` 外，连续 3 次失败才进入 300 秒冷却。任何一次 `success` 会清除连续失败和冷却。上报接口返回的节点视图不包含用户名/密码；节点不存在返回 404。
 

@@ -48,8 +48,16 @@ class ProxyNode(BaseModel):
     success_rate: float = 0.0
     consecutive_failures: int = 0
     cooldown_until: datetime | None = None
+    expires_at: datetime | None = None
     last_checked_at: datetime | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("expires_at")
+    @classmethod
+    def _ensure_expiry_aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value
 
 
 class ProxyCreate(BaseModel):
@@ -61,6 +69,7 @@ class ProxyCreate(BaseModel):
     username: str | None = None
     password: str | None = None
     provider: str | None = None
+    expires_at: datetime | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("host")
@@ -80,6 +89,13 @@ class ProxyCreate(BaseModel):
             return None
         cleaned = value.strip()
         return cleaned or None
+
+    @field_validator("expires_at")
+    @classmethod
+    def _ensure_expiry_aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value
 
 
 class LeaseRequest(BaseModel):
@@ -120,6 +136,7 @@ class AdminNodeView(BaseModel):
     success_rate: float = 0.0
     consecutive_failures: int = 0
     cooldown_until: datetime | None = None
+    expires_at: datetime | None = None
     last_checked_at: datetime | None = None
 
 
@@ -131,6 +148,7 @@ class LeaseResponse(BaseModel):
     source: ProxySource
     provider: str | None
     expires_at: datetime
+    node_expires_at: datetime | None = None
     retry_after_seconds: int = 0
 
 
@@ -153,6 +171,9 @@ class AdminSummary(BaseModel):
     enabled_nodes: int
     cooling_down_nodes: int
     available_now: int
+    expired_nodes: int = 0
+    expiring_soon_nodes: int = 0
     by_source: dict[str, int]
     by_country: dict[str, int]
+    by_provider: dict[str, int] = Field(default_factory=dict)
     generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

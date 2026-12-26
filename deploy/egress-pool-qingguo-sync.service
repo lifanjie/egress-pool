@@ -1,0 +1,27 @@
+[Unit]
+Description=Sync Qingguo long-term dynamic IPs into Egress Pool
+Wants=network-online.target egress-pool-api.service
+After=network-online.target egress-pool-api.service
+ConditionPathExists=/etc/egress-pool/qingguo.env
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/opt/egress-pool
+EnvironmentFile=/etc/egress-pool/client-access.env
+EnvironmentFile=/etc/egress-pool/qingguo.env
+Environment=EGRESS_POOL_ADMIN_URL=http://127.0.0.1:8000
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/egress-pool/.venv/bin/python -m app.qingguo_sync --allocate-idle --max-allocate 1 --prune --track-expiry
+TimeoutStartSec=90
+Nice=10
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true

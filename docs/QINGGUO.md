@@ -2,31 +2,30 @@
 
 > 调研/实现日期：2026-12-26。官方产品与接口可能调整，最终价格、可售城市、套餐与字段以青果控制台和你登录后的 API 调试工具为准。
 
-## 1. 结论：接“长效代理 → 静态IP”，优先高级版
+## 1. 结论（2026-12-26 更新）：接 30 分钟固定时长动态 IP
 
-针对当前 Egress Pool 的“**按节点租约、轮换出口、逐节点健康检查、429 单独冷却**”模型，最适合的是：
-
-**青果国内代理 → 长效代理 → 静态IP（高级版优先；预算敏感或先验证可选普惠版）**
+**用户最终选择：青果国内长效代理 → 固定时长、30 分钟有效的动态 IP。** 这比静态 IP 更贴合东财 push2 的“短时限流”：节点被限后可以让该出口自然到期，下一轮自动换成新 IP。原先“静态 IP 首选”的判断只反映当时的池能力；本轮已经把动态生命周期补齐。
 
 | 页面上的选项 | 官方说明（摘要） | 与当前项目的匹配度 |
 | --- | --- | --- |
-| **静态IP · 高级版** | IP 可长期固定，亦可自主更换；释放频率 24 小时起、1 周 2 次；每通道独享带宽 2Mbps；国内 29 个城市可选 | **首选**。每个通道对应一个长期端点，适合建为池中一个节点；坏 IP 可低频更换后重新同步 |
-| **静态IP · 普惠版** | IP 固定不变；每通道独享带宽 1Mbps；国内 29 个城市可选 | **次选/低成本验证**。同样适配当前池，但 IP 不能自行更换，带宽更低 |
-| 固定时长 / 自然失效（动态长效） | IP 存活 0.5 小时至数小时/数天；可指定 200+ 城市、带宽 2/5/10M 可选 | **暂不适合**。到期后节点会失效；需要定时提取、自动补齐和清理，当前项目没有自动补货任务 |
-| 隧道代理 | 一个入口，云端按请求自动换 IP | **不建议作为第一批**。池只能看到一个出口，无法逐节点评分；一次 429 可能把整个入口冷却 5 分钟，和当前的逐节点冷却逻辑冲突 |
-| 短效代理 / 独享代理 | 1–30 分钟短效，或 0–24 小时可灵活控制的动态 IP | **暂不适合**。同样依赖自动补货；更适合以后做动态供应商同步 |
+| **固定时长 / 自然失效（30 分钟动态）** | IP 存活 0.5 小时至数小时/数天；可指定 200+ 城市、带宽 2/5/10M 可选 | **当前选择**。配合 `expires_at`、最小剩余寿命、到期前自动补货、逐请求代理轮换和 `upstream_rejected` 冷却到到期使用 |
+| 静态IP · 高级版 | IP 可长期固定，亦可自主更换；释放频率 24 小时起、1 周 2 次；带宽 2Mbps | 稳定但更换慢，不是短时限流旋转方案；代码仍兼容，但不要开 `--track-expiry`，除非确认其 deadline 就是套餐到期 |
+| 静态IP · 普惠版 | IP 固定不变；每通道 1Mbps | 低成本长期通道；不适用于短时限流旋转 |
+| 隧道代理 | 一个入口，云端按请求自动换 IP | **仍不建议作为第一批**。池只能看到一个出口，无法逐节点评分/按出口限流隔离 |
+| 短效代理 / 独享代理 | 1–30 分钟短效，或 0–24 小时可动态控制 | 本轮不使用；当前代码面向“长效代理”接口（`longterm.proxy.qg.net`） |
 
-官方页面给出的起步价为：**静态IP 49 元/月起**（具体普惠版/高级版及带宽价格以控制台结算页为准）。页面同时提供 6 小时免费试用，建议先用试用确认你的目标上游在该青果 IP 上的可用率。
+> **地理范围提示**：本页和同步工具面向**国内长效代理**，节点 `country=CN`。如上游需要海外出口，应改用青果全球 HTTP 产品。价格、套餐与可售城市以登录后的控制台结算页和 API 调试工具为准。
 
-> **地理范围提示**：你链接的这页是**国内长效代理（国内 200+ 城市；静态版 29 个城市可选）**。如果上游需要海外出口，应该改看青果“全球HTTP”下的长效/独享产品，而不是这页的国内静态IP。当前同步工具把国内节点写为 `country=CN`。
+### 为什么现在可以接动态 IP
 
-### 为什么不是隧道或动态 IP
+Egress Pool 的核心逻辑是：一个真实可连接的 `host:port` = 一个节点；节点分别健康检查、打分、进入冷却，再由池轮换。2026-12-26 已补齐动态链路的四个必需件：
 
-Egress Pool 的核心逻辑是：一个真实可连接的 `host:port` = 一个节点；节点可以分别健康检查、打分、进入冷却，然后由池在这些节点之间轮换。静态IP正好是一个通道一个稳定端点。
+1. **到期感知**：`--track-expiry` 把青果 `deadline`（无时区示例按北京时间 UTC+8）解析为 UTC `expires_at`；`MIN_REMAINING_TTL_SECONDS`（默认 60 秒）以内的节点不再出租。
+2. **到到期隔离**：动态节点被上报 `upstream_rejected` 时，`QUARANTINE_REJECTED_UNTIL_EXPIRY=true` 让它冷却到 `expires_at`，避免 300 秒后租到同一被封 IP。
+3. **自动补货 + 错峰**：`egress-pool-qingguo-sync.timer` 每 30 秒运行一次 `--allocate-idle --max-allocate 1 --prune --track-expiry`；每次最多提取 1 个空闲通道，因此 30 分钟寿命到期会逐个错开，而不是全部同时过期。
+4. **可观测**：`/v1/admin/summary` 新增 `expired_nodes`、`expiring_soon_nodes`、`by_provider`；租约响应新增 `node_expires_at`。
 
-- 动态长效 IP：当前没有“到期前自动调用 `/get` 补充 + 从池中摘除过期节点”的定时任务。虽然可以手工同步，但运维负担高。
-- 隧道代理：青果自身在网关内换 IP，池无法知道单次请求实际出口，也就无法把一次 429 对应到具体出口；并且池的 `upstream_rejected` 冷却会把整个网关节点摘除 300 秒。
-- 短效/独享：IP 生命周期短，需要持续探测、补货与释放；当前只适合作为后续增强。
+激活后 QG 用 `/query` 的 `deadline` 与 `/channels` 的 `idle` 自动循环；不再需要手工高频同步。30 分钟套餐不要用静态 `--allocate-idle --prune` 的手工命令替代定时器（会一次性提取全部空闲通道导致同到期）。
 
 ## 2. 青果侧需要配置什么
 
@@ -78,7 +77,7 @@ Egress Pool 的核心逻辑是：一个真实可连接的 `host:port` = 一个�
 | `GET /get?num=…&area=…&isp=…` | 仅在 `--allocate` 或 `--allocate-idle` 时调用，把空闲通道提取为 IP |
 | `server`（如 `203.0.113.10:12345`） | **代理地址**，拆分后作为池节点 `host`/`port` |
 | `proxy_ip` | 真实出口 IP，仅存进 `metadata.proxy_ip` 用于核对，**绝不拿它当代理地址** |
-| `area` / `isp` / `deadline` / `task_id` | 存入 `metadata` |
+| `area` / `isp` / `deadline` / `task_id` | 存入 `metadata`；启用 `--track-expiry` 时 `deadline` 还会解析为 UTC 顶层 `expires_at`（无时区按北京时间 UTC+8） |
 | `AuthKey` / `AuthPwd` | 写入节点 `username`/`password`，最终体现在租约的 `proxy_url` 中 |
 
 每个同步节点会写成：
@@ -93,13 +92,15 @@ Egress Pool 的核心逻辑是：一个真实可连接的 `host:port` = 一个�
   "username": "<AuthKey>",
   "password": "<AuthPwd>",
   "provider": "qingguo",
+  "expires_at": "2027-01-01T00:00:00Z",
   "metadata": {
     "qingguo_api": "longterm",
     "task_id": "...",
     "area": "...",
     "isp": "...",
-    "deadline": "...",
-    "proxy_ip": "..."
+      "deadline": "...",
+      "deadline_utc": "...",
+      "proxy_ip": "..."
   }
 }
 ```
@@ -190,12 +191,33 @@ curl -sS -X POST https://egress.lifanjie.cn/v1/proxies/lease \
   .venv/bin/python -m app.qingguo_sync --allocate-idle --prune
   ```
 - 当前同步命令**不会主动调用青果 `/delete`**，以避免误用每周仅 2 次的释放机会；请先在青果控制台确认要释放的 IP。
-- 当前没有把同步脚本做成定时任务；静态 IP 不需要频繁同步。以后如启用定时同步，请先确认 `--allocate-idle` 不会在非预期时消耗通道，并做好凭证文件的权限。
+- 30 分钟动态套餐使用 §3.3 的 systemd timer 自动补货；静态 IP 可关闭 timer。启用前确认 `/etc/egress-pool/qingguo.env` 权限为 600，且 `--max-allocate 1` 符合你的通道预算。
+
+### 3.3 30 分钟动态 IP 自动补货（2026-12-26 新增）
+
+`deploy/install_alinux.sh` 会安装并启用/停用下列 units：
+
+- `deploy/egress-pool-qingguo-sync.service`：`Type=oneshot`，加载 `/etc/egress-pool/client-access.env` + `/etc/egress-pool/qingguo.env`，执行
+  `python -m app.qingguo_sync --allocate-idle --max-allocate 1 --prune --track-expiry`。
+  它有 `ConditionPathExists=/etc/egress-pool/qingguo.env`，凭证文件不存在时不发任何 API 请求。
+- `deploy/egress-pool-qingguo-sync.timer`：每 30 秒触发（`OnUnitActiveSec=30s`）。
+- 安装脚本按凭证文件是否存在决定是否 `enable --now` timer；**没有 Key 时不会启用**。填好 `/etc/egress-pool/qingguo.env` 后执行：
+
+  ```bash
+  systemctl enable --now egress-pool-qingguo-sync.timer
+  systemctl list-timers egress-pool-qingguo-sync.timer --no-pager
+  journalctl -u egress-pool-qingguo-sync.service -n 30 --no-pager -o cat
+  ```
+
+- `--track-expiry` 是 30 分钟动态必选；缺失/无法解析 `deadline` 的资源会被跳过并写 warn，不会作为永久节点入池。**静态 IP 不要加这个开关**（其 `deadline` 可能代表套餐到期而非单 IP 寿命）。
+- `--max-allocate 1` 用于**错峰**：每 30 秒最多申请 1 个空闲通道。若用一次性 `--allocate-idle --prune`，所有通道会同到期，建议至少 8–12 个通道并让定时器逐批补齐。
+- `summary.available_now` 只算未冷却且剩余寿命大于 `MIN_REMAINING_TTL_SECONDS` 的节点；`expiring_soon_nodes` 默认统计 300 秒内到期。Worker 会跳过已过期节点，日志多 `skipped_expired_nodes`。
+- 终止/回滚：`systemctl disable --now egress-pool-qingguo-sync.timer`，再按需 `systemctl restart egress-pool-api egress-pool-worker`；已入池节点可继续租，到期后会被 `eligible()` 过滤。
 
 ## 5. 容量与限流预期
 
 - 长效静态 IP 的带宽按通道计：普惠版 1Mbps/通道，高级版 2Mbps/通道。Egress Pool 每个租约返回一个节点；并发高时，同一节点可能被多路请求同时使用，单通道会被其带宽上限限制。**应先用 3–5 个通道小流量验证，再按“并发 × 平均响应大小 / 每通道带宽”规划数量**；没有足够的通道，池也不能凭空增加出口。
-- 静态 IP 只是提供多个固定出口，不能消除上游的账号级配额/区域限制。池会把 429/403 的 `upstream_rejected` 上报转换为**该节点 300 秒冷却**，让流量转到其他通道；如果所有通道都被冷却，租约返回 503。
+- 代理只是提供多个出口，不能消除上游的账号级配额/区域限制。池会把 429/403 的 `upstream_rejected` 上报转换为该节点冷却：动态节点默认冷却到 `expires_at`（`QUARANTINE_REJECTED_UNTIL_EXPIRY=true`），静态/无到期节点为 300 秒；如果所有通道都被冷却，租约返回 503。该 503 不是“直连回退”的信号。
 - 青果接口频率限制（官方文档）：长效 `/get` 为 `(通道数 × 5 + 10)` 次/分钟；`/query`、`/channels` 多为 60 次/分钟；`/delete` 每通道每周 2 次。同步脚本每次只调用少量接口，正常不会触发。
 
 ## 6. 常见问题

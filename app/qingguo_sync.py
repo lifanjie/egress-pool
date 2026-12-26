@@ -60,6 +60,17 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="先申请当前全部空闲通道（/channels 的 idle 数），再同步",
     )
+    parser.add_argument(
+        "--max-allocate",
+        type=int,
+        metavar="N",
+        help="仅与 --allocate-idle 搭配：每轮最多申请 N 个空闲通道，用于分批错峰提取 30 分钟动态 IP",
+    )
+    parser.add_argument(
+        "--track-expiry",
+        action="store_true",
+        help="将青果 deadline 解析为节点 expires_at；30 分钟动态套餐必须开启（缺失/无法解析的节点会被跳过）",
+    )
     parser.add_argument("--area", help="申请时按青果地区筛选，原样传给 /get 的 area")
     parser.add_argument(
         "--isp",
@@ -152,6 +163,13 @@ async def sync(
         raise ValueError("EGRESS_POOL_ADMIN_KEY is required")
     if bool(auth_key) != bool(auth_pwd):
         raise ValueError("QG_AUTH_KEY and QG_AUTH_PWD must be provided together")
+    max_allocate = getattr(args, "max_allocate", None)
+    track_expiry = bool(getattr(args, "track_expiry", False))
+    if max_allocate is not None:
+        if not args.allocate_idle:
+            raise ValueError("--max-allocate requires --allocate-idle")
+        if max_allocate < 1:
+            raise ValueError("--max-allocate must be >= 1")
 
     owns_admin = admin_client is None
     if admin_client is None:
@@ -169,6 +187,7 @@ async def sync(
             name=args.provider,
             country=args.country,
             protocol=ProxyProtocol(args.protocol),
+            track_expiry=track_expiry,
         )
 
     try:
@@ -182,6 +201,8 @@ async def sync(
         requested = 0
         if args.allocate_idle:
             requested = counts["idle"]
+            if max_allocate is not None:
+                requested = min(requested, max_allocate)
             if requested <= 0:
                 print("qingguo_allocate skipped: no idle channel", flush=True)
             elif args.dry_run:

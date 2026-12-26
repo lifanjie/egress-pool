@@ -163,6 +163,8 @@ install -m 0644 "$REPO_DIR/deploy/egress-pool-backup.service" /etc/systemd/syste
 install -m 0644 "$REPO_DIR/deploy/egress-pool-backup.timer" /etc/systemd/system/
 install -m 0644 "$REPO_DIR/deploy/egress-pool-tls-renew.service" /etc/systemd/system/
 install -m 0644 "$REPO_DIR/deploy/egress-pool-tls-renew.timer" /etc/systemd/system/
+install -m 0644 "$REPO_DIR/deploy/egress-pool-qingguo-sync.service" /etc/systemd/system/
+install -m 0644 "$REPO_DIR/deploy/egress-pool-qingguo-sync.timer" /etc/systemd/system/
 install -m 0755 "$REPO_DIR/deploy/egress-pool-backup.sh" /usr/local/sbin/egress-pool-backup
 install -m 0644 "$REPO_DIR/deploy/99-egress-pool-redis.conf" /etc/sysctl.d/99-egress-pool-redis.conf
 sysctl -q -p /etc/sysctl.d/99-egress-pool-redis.conf
@@ -195,6 +197,14 @@ REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli -h 127.0.0.1 -p "$REDIS_PORT" --no-aut
 
 systemctl restart egress-pool-api.service egress-pool-worker.service
 systemctl start egress-pool-backup.timer
+
+if [[ -s "/etc/egress-pool/qingguo.env" ]]; then
+    systemctl enable --now egress-pool-qingguo-sync.timer
+    echo "Qingguo sync timer enabled (30s, max 1 channel per run)."
+else
+    systemctl disable --now egress-pool-qingguo-sync.timer >/dev/null 2>&1 || true
+    echo "Qingguo sync timer is installed but not enabled: create /etc/egress-pool/qingguo.env first."
+fi
 
 for _ in $(seq 1 20); do
     if curl -fsS --max-time 2 http://127.0.0.1:8000/v1/health >/dev/null 2>&1; then

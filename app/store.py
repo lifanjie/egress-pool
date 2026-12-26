@@ -34,7 +34,10 @@ class ProxyStore:
         if existing is not None:
             # Re-importing a provider list refreshes endpoint configuration but
             # must not erase observed health, scores, or an active cooldown.
-            node = existing.model_copy(update=item.model_dump())
+            # Only overwrite fields explicitly supplied by the provider so a
+            # generic re-import cannot drop a deadline supplied by the Qingguo
+            # sync (or other operational metadata).
+            node = existing.model_copy(update=item.model_dump(exclude_unset=True))
         else:
             node = ProxyNode(node_id=node_id, **item.model_dump())
         await self.save_node(node)
@@ -101,6 +104,10 @@ class ProxyStore:
             requested_providers = {item.lower() for item in request.providers}
             if (node.provider or "").lower() not in requested_providers:
                 return False
+        if node.expires_at is not None and node.expires_at <= now + timedelta(
+            seconds=settings.min_remaining_ttl_seconds
+        ):
+            return False
         if node.cooldown_until and node.cooldown_until > now:
             return False
         return True
@@ -139,9 +146,19 @@ class ProxyStore:
                     report.outcome == "upstream_rejected"
                     or node.consecutive_failures >= REPORT_FAILURE_THRESHOLD
                 ):
-                    node.cooldown_until = now + timedelta(
+                    cooldown = now + timedelta(
                         seconds=settings.failure_cooldown_seconds
                     )
+                    if (
+                        report.outcome == "upstream_rejected"
+                        and settings.quarantine_rejected_until_expiry
+                        and node.expires_at is not None
+                        and node.expires_at > now
+                    ):
+                        cooldown = max(cooldown, node.expires_at)
+                    if node.cooldown_until is not None:
+                        cooldown = max(cooldown, node.cooldown_until)
+                    node.cooldown_until = cooldown
             if report.latency_ms is not None:
                 node.latency_ms = report.latency_ms
             return node
@@ -185,19 +202,39 @@ class ProxyStore:
             n for n in nodes if n.cooldown_until is not None and n.cooldown_until > now
         ]
         enabled = [n for n in nodes if n.enabled]
+        expiry_margin = timedelta(seconds=settings.min_remaining_ttl_seconds)
+        expiry_warning = timedelta(seconds=settings.expiry_warning_seconds)
+        expired = [
+            n for n in nodes if n.expires_at is not None and n.expires_at <= now
+        ]
+        expiring_soon = [
+            n
+            for n in enabled
+            if n.expires_at is not None
+            and now < n.expires_at <= now + expiry_warning
+        ]
         available = [
             n
             for n in enabled
-            if n.cooldown_until is None or n.cooldown_until <= now
+            if (n.cooldown_until is None or n.cooldown_until <= now)
+            and (
+                n.expires_at is None
+                or n.expires_at > now + expiry_margin
+            )
         ]
         return {
             "total_nodes": len(nodes),
             "enabled_nodes": len(enabled),
             "cooling_down_nodes": len(cooling),
             "available_now": len(available),
+            "expired_nodes": len(expired),
+            "expiring_soon_nodes": len(expiring_soon),
             "by_source": dict(Counter(n.source.value for n in nodes)),
             "by_country": dict(
                 Counter((n.country or "unknown") for n in nodes)
+            ),
+            "by_provider": dict(
+                Counter((n.provider or "unknown") for n in nodes)
             ),
             "generated_at": now,
         }

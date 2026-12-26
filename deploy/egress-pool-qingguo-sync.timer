@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh Qingguo 30-minute dynamic IP pool regularly
+
+[Timer]
+OnBootSec=90s
+OnUnitActiveSec=30s
+AccuracySec=5s
+Unit=egress-pool-qingguo-sync.service
+
+[Install]
+WantedBy=timers.target
