@@ -97,6 +97,10 @@ class ProxyStore:
             return False
         if request.sources and node.source not in request.sources:
             return False
+        if request.providers:
+            requested_providers = {item.lower() for item in request.providers}
+            if (node.provider or "").lower() not in requested_providers:
+                return False
         if node.cooldown_until and node.cooldown_until > now:
             return False
         return True

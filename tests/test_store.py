@@ -174,3 +174,21 @@ async def test_summary_counts():
     assert summary["available_now"] == 3
     assert summary["by_source"] == {"free": 1, "commercial_list": 2}
     assert summary["by_country"] == {"US": 1, "DE": 2}
+
+
+async def test_lease_can_filter_by_provider():
+    store = MemoryStore()
+    for host, provider in (("qg.example.com", "qingguo"), ("other.example.com", "other")):
+        item = ProxyCreate(
+            host=host,
+            port=8000,
+            source="commercial_list",
+            country="cn",
+            provider=provider,
+        )
+        await store.add_node(item, make_node_id(item))
+
+    selected = await store.lease(LeaseRequest(providers=["QINGGUO"]))
+    assert selected is not None
+    assert selected.provider == "qingguo"
+    assert await store.lease(LeaseRequest(providers=["missing"])) is None

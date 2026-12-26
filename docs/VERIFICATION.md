@@ -122,3 +122,10 @@ systemctl restart egress-pool-api.service egress-pool-worker.service
 - 尚未接入真实商业或免费代理供应商，因此没有用真实多出口 IP 做 429 轮换压测。
 - 未执行 100–1000 节点 / 50–500 并发全量压测；上线初期应先用供应商真实节点小流量验证延迟、成功率与冷却比例。
 - 未配置阿里云云监控告警联系人/短信；建议规则见[部署文档](DEPLOYMENT.md#7-日志与监控)。
+
+## 9. 2026-12-26 追加：青果网络适配器
+
+- 新增 [青果长效代理适配器](../app/qingguo.py) 与 [同步命令](../app/qingguo_sync.py)，并补充 `LeaseRequest.providers` 供应商筛选；详见[青果网络接入方案](QINGGUO.md)。
+- 自动化测试更新为 **39 passed**。新增测试覆盖：`/channels`、`/query`、`/get` 参数、API `pwd` 可选参数、`tasks` 多种返回形状、`server` 与 `proxy_ip` 区分、IPv6 `[host]:port`、错误不泄露 Key、同步参数、dry-run 不写入、只 prune 本供应商的陈旧节点、按 provider 租约筛选等。
+- 使用 `httpx.MockTransport` 模拟青果官方文档中的响应结构；**由于用户尚未提供青果 Key，本次没有对青果真实账号执行 `/get`、`/query` 或代理连通性测试**。真实接入前请按[青果文档第 3 节](QINGGUO.md#3-项目里已经准备好的接入代码)用实际 Key 做 `--dry-run`，再用 `--allocate-idle` 导入并由 Worker 验证。
+- 已对公网探测 `https://longterm.proxy.qg.net/channels?key=invalid`，返回 `INVALID_KEY` JSON（HTTP 400），确认 API 域名与错误结构可达；不能替代有效 Key 的验收。

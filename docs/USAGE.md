@@ -153,7 +153,7 @@ curl -sS -X POST http://127.0.0.1:18000/v1/admin/nodes/bulk \
   --data-binary @nodes.json
 ```
 
-响应是导入后的节点视图数组（不含用户名/密码）。供应商适配器（`app/providers.py`）可把供应商 JSON 转成同样的字段，再提交到这里。
+响应是导入后的节点视图数组（不含用户名/密码）。供应商适配器（`app/providers.py`）可把供应商 JSON 转成同样的字段，再提交到这里。青果网络长效代理的专用适配器与同步命令见 [青果网络接入方案](QINGGUO.md)。
 
 ### 4.4 查看和删除
 
@@ -177,13 +177,15 @@ curl -sS -X DELETE -o /dev/null -w '%{http_code}\n' \
 {
   "country": "SG",
   "protocols": ["http", "https"],
-  "sources": ["commercial_list", "commercial_gateway"]
+  "sources": ["commercial_list", "commercial_gateway"],
+  "providers": ["provider-a"]
 }
 ```
 
 - `country` 不填表示不限地区；填了则只返回同国家节点。
-- `protocols` 默认同时接受 `http` 和 `https` 代理端点。
+- `protocols` 默认同时接受 `http` 和 `https` **代理端点**（不是目标 URL 的协议）；只传 `["https"]` 不会匹配 `protocol=http` 的节点。
 - `sources` 不填表示不限来源。
+- `providers` 可选，按供应商名称筛选（不区分大小写），如青果节点可用 `["qingguo"]`。
 - 服务从可用节点中按 (`score`, `success_rate`) 排序取前 10 个，再随机选 1 个；进入冷却的节点不会被选择。
 
 成功返回 `200`：

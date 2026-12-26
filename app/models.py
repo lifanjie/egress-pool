@@ -88,11 +88,20 @@ class LeaseRequest(BaseModel):
         default_factory=lambda: [ProxyProtocol.http, ProxyProtocol.https]
     )
     sources: list[ProxySource] | None = None
+    providers: list[str] | None = None
 
     @field_validator("country")
     @classmethod
     def _validate_country(cls, value: str | None) -> str | None:
         return _clean_country(value)
+
+    @field_validator("providers")
+    @classmethod
+    def _validate_providers(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        cleaned = [item.strip() for item in value if item and item.strip()]
+        return cleaned or None
 
 
 class AdminNodeView(BaseModel):
