@@ -288,3 +288,27 @@ def test_report_missing_node_returns_404(client, business_headers):
         headers=business_headers,
     )
     assert response.status_code == 404
+
+
+def test_lease_expiry_never_exceeds_node_expiry(
+    client, business_headers, admin_headers, monkeypatch
+):
+    from datetime import datetime, timedelta, timezone
+
+    monkeypatch.setattr(settings, "lease_ttl_seconds", 300)
+    node_expiry = datetime.now(timezone.utc) + timedelta(seconds=90)
+    created = add_node(
+        client,
+        admin_headers,
+        host="expiring.proxy.example.com",
+        expires_at=node_expiry.isoformat(),
+    )
+    leased = client.post(
+        "/v1/proxies/lease",
+        json={},
+        headers=business_headers,
+    )
+    assert leased.status_code == 200
+    body = leased.json()
+    assert body["node_id"] == created["node_id"]
+    assert body["expires_at"] == body["node_expires_at"]

@@ -30,18 +30,22 @@ class ProxyStore:
         self.redis = redis
 
     async def add_node(self, item: ProxyCreate, node_id: str) -> ProxyNode:
-        existing = await self.get_node(node_id)
-        if existing is not None:
-            # Re-importing a provider list refreshes endpoint configuration but
-            # must not erase observed health, scores, or an active cooldown.
-            # Only overwrite fields explicitly supplied by the provider so a
-            # generic re-import cannot drop a deadline supplied by the Qingguo
-            # sync (or other operational metadata).
-            node = existing.model_copy(update=item.model_dump(exclude_unset=True))
-        else:
-            node = ProxyNode(node_id=node_id, **item.model_dump())
-        await self.save_node(node)
-        return node
+        # Keep provider re-imports serialized with reports and health checks.
+        # Without the lock, a sync racing with a report could write an older
+        # health snapshot over the report's newer state.
+        async with self._node_lock(node_id):
+            existing = await self.get_node(node_id)
+            if existing is not None:
+                # Re-importing a provider list refreshes endpoint configuration
+                # but must not erase observed health, scores, or an active
+                # cooldown. Only overwrite fields explicitly supplied by the
+                # provider so a generic re-import cannot drop a deadline
+                # supplied by the Qingguo sync (or other operational metadata).
+                node = existing.model_copy(update=item.model_dump(exclude_unset=True))
+            else:
+                node = ProxyNode(node_id=node_id, **item.model_dump())
+            await self.save_node(node)
+            return node
 
     async def get_node(self, node_id: str) -> ProxyNode | None:
         raw = await self.redis.get(NODE_PREFIX + node_id)

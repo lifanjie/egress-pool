@@ -343,9 +343,11 @@ async def lease(request: LeaseRequest) -> LeaseResponse:
             detail="no eligible proxy available",
             headers={"Retry-After": "30"},
         )
-    expires = datetime.now(timezone.utc) + timedelta(
-        seconds=settings.lease_ttl_seconds
-    )
+    now = datetime.now(timezone.utc)
+    expires = now + timedelta(seconds=settings.lease_ttl_seconds)
+    if node.expires_at is not None:
+        # Never promise a lease beyond the upstream proxy's own lifetime.
+        expires = min(expires, node.expires_at)
     return LeaseResponse(
         node_id=node.node_id,
         proxy_url=build_proxy_url(node),

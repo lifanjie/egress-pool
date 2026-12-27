@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -49,6 +50,28 @@ async def test_reimport_preserves_health_state():
     assert updated.score == before.score
     assert updated.success_rate == before.success_rate
     assert updated.metadata == {"source_version": 2}
+
+
+async def test_reimport_uses_same_node_lock_as_reports():
+    store, node = await make_store_with_node()
+    await store.report(node.node_id, ReportRequest(outcome="success"))
+    async with store._node_lock(node.node_id):
+        import_task = asyncio.create_task(
+            store.add_node(
+                ProxyCreate(
+                    host="proxy.example.com",
+                    port=8080,
+                    source="free",
+                    metadata={"import": 1},
+                ),
+                node.node_id,
+            )
+        )
+        await asyncio.sleep(0)
+        assert not import_task.done()
+    updated = await import_task
+    assert updated.score > 0
+    assert updated.metadata == {"import": 1}
 
 
 async def test_report_success_and_failure_scoring():
